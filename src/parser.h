@@ -8,6 +8,11 @@ typedef struct {
     int     pos;      /* current position */
     char    error_msg[512];
     int     had_error;
+    /* Multi-error collection */
+    char    error_msgs[8][256];  /* up to 8 error messages */
+    int     error_count;
+    int     depth;    /* current recursion depth (parse_expr/parse_stmt) — guards
+                       * against a segfault on pathologically nested input */
 } Parser;
 
 Parser*   parser_new(Token* tokens, int count);

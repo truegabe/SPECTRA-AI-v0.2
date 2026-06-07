@@ -7,6 +7,16 @@
  *   WAVE   (mode 2) — all 10 states simultaneously active with float weights
  */
 
+/* F.1: AVX2 SIMD support for CWave (float[10]) operations.
+ * The wave array is float[10].  AVX2 __m256 holds 8 floats at a time.
+ * Strategy: process w[0..7] with SIMD, then w[8..9] scalar. */
+#if defined(__AVX2__)
+#include <immintrin.h>
+#define SPECTRA_HAVE_AVX2 1
+#else
+#define SPECTRA_HAVE_AVX2 0
+#endif
+
 #include "specton.h"
 
 /* =========================================================================
@@ -45,8 +55,11 @@ static uint8_t clamp_state(uint8_t val) {
     return (val >= SPECT_STATES) ? (SPECT_STATES - 1) : val;
 }
 
-/* Return the sum of all wave weights. */
+/* Return the sum of all wave weights.
+ * F.1 note: The sum itself is computed scalarly for stability; the SIMD
+ * acceleration is in the multiply/store operations (normalize, scale, etc.). */
 static float wave_sum(const float w[SPECT_STATES]) {
+    /* Scalar sum — straightforward, avoids horizontal-sum SIMD complexity. */
     float s = 0.0f;
     int i;
     for (i = 0; i < SPECT_STATES; i++) s += w[i];
@@ -55,14 +68,112 @@ static float wave_sum(const float w[SPECT_STATES]) {
 
 /* Normalize an in-place wave array.
  * If the sum is effectively 0, falls back to uniform. */
+#if SPECTRA_HAVE_AVX2
+__attribute__((target("avx2")))
+#endif
 static void wave_normalize_inplace(float w[SPECT_STATES]) {
     float s = wave_sum(w);
     int i;
     if (s < 1e-9f) {
         for (i = 0; i < SPECT_STATES; i++) w[i] = 1.0f / SPECT_STATES;
-    } else {
-        for (i = 0; i < SPECT_STATES; i++) w[i] /= s;
+        return;
     }
+#if SPECTRA_HAVE_AVX2
+    {
+        __m256 inv = _mm256_set1_ps(1.0f / s);
+        __m256 v   = _mm256_loadu_ps(w);
+        _mm256_storeu_ps(w, _mm256_mul_ps(v, inv));
+        w[8] /= s;
+        w[9] /= s;
+    }
+#else
+    for (i = 0; i < SPECT_STATES; i++) w[i] /= s;
+#endif
+}
+
+/* F.1: SIMD helpers — used by spect_amplify / spect_attenuate */
+#if SPECTRA_HAVE_AVX2
+__attribute__((target("avx2")))
+#endif
+static void wave_scale_inplace(float w[SPECT_STATES], float factor) {
+#if SPECTRA_HAVE_AVX2
+    __m256 fv = _mm256_set1_ps(factor);
+    __m256 v  = _mm256_loadu_ps(w);
+    _mm256_storeu_ps(w, _mm256_mul_ps(v, fv));
+    w[8] *= factor;
+    w[9] *= factor;
+#else
+    int i;
+    for (i = 0; i < SPECT_STATES; i++) w[i] *= factor;
+#endif
+}
+
+/* F.1: Element-wise add two wave arrays into out[]. */
+#if SPECTRA_HAVE_AVX2
+__attribute__((target("avx2")))
+#endif
+static void wave_add_arrays(float out[SPECT_STATES],
+                            const float a[SPECT_STATES],
+                            const float b[SPECT_STATES]) {
+#if SPECTRA_HAVE_AVX2
+    __m256 va = _mm256_loadu_ps(a);
+    __m256 vb = _mm256_loadu_ps(b);
+    _mm256_storeu_ps(out, _mm256_add_ps(va, vb));
+    out[8] = a[8] + b[8];
+    out[9] = a[9] + b[9];
+#else
+    int i;
+    for (i = 0; i < SPECT_STATES; i++) out[i] = a[i] + b[i];
+#endif
+}
+
+/* F.1: Element-wise max(0, a-b) into out[]. */
+#if SPECTRA_HAVE_AVX2
+__attribute__((target("avx2")))
+#endif
+static void wave_sub_clamp_arrays(float out[SPECT_STATES],
+                                  const float a[SPECT_STATES],
+                                  const float b[SPECT_STATES]) {
+#if SPECTRA_HAVE_AVX2
+    __m256 zero = _mm256_setzero_ps();
+    __m256 va   = _mm256_loadu_ps(a);
+    __m256 vb   = _mm256_loadu_ps(b);
+    __m256 diff = _mm256_sub_ps(va, vb);
+    _mm256_storeu_ps(out, _mm256_max_ps(diff, zero));
+    float d8 = a[8] - b[8]; out[8] = d8 > 0.0f ? d8 : 0.0f;
+    float d9 = a[9] - b[9]; out[9] = d9 > 0.0f ? d9 : 0.0f;
+#else
+    int i;
+    for (i = 0; i < SPECT_STATES; i++) {
+        float d = a[i] - b[i];
+        out[i] = d > 0.0f ? d : 0.0f;
+    }
+#endif
+}
+
+/* F.1: Element-wise multiply into out[]. */
+#if SPECTRA_HAVE_AVX2
+__attribute__((target("avx2")))
+#endif
+static void wave_mul_arrays(float out[SPECT_STATES],
+                            const float a[SPECT_STATES],
+                            const float b[SPECT_STATES]) {
+#if SPECTRA_HAVE_AVX2
+    __m256 va = _mm256_loadu_ps(a);
+    __m256 vb = _mm256_loadu_ps(b);
+    __m256 vp = _mm256_mul_ps(va, vb);
+    /* clamp negative to 0 */
+    __m256 zero = _mm256_setzero_ps();
+    _mm256_storeu_ps(out, _mm256_max_ps(vp, zero));
+    float p8 = a[8] * b[8]; out[8] = p8 < 0.0f ? 0.0f : p8;
+    float p9 = a[9] * b[9]; out[9] = p9 < 0.0f ? 0.0f : p9;
+#else
+    int i;
+    for (i = 0; i < SPECT_STATES; i++) {
+        float p = a[i] * b[i];
+        out[i] = p < 0.0f ? 0.0f : p;
+    }
+#endif
 }
 
 /* Return the index of the maximum weight in a wave array. */
@@ -81,6 +192,7 @@ static uint8_t wave_peak_index(const float w[SPECT_STATES]) {
 
 Specton spect_fixed(uint8_t val) {
     Specton s;
+    s.id = 0;
     s.mode = SPECT_FIXED;
     s.data.fixed_val = clamp_state(val);
     return s;
@@ -88,6 +200,7 @@ Specton spect_fixed(uint8_t val) {
 
 Specton spect_range(uint8_t lo, uint8_t hi) {
     Specton s;
+    s.id = 0;
     s.mode = SPECT_RANGE;
     s.data.range.lo = clamp_state(lo);
     s.data.range.hi = clamp_state(hi);
@@ -103,6 +216,7 @@ Specton spect_range(uint8_t lo, uint8_t hi) {
 Specton spect_wave(const float weights[SPECT_STATES]) {
     Specton s;
     int i;
+    s.id = 0;
     s.mode = SPECT_WAVE;
     for (i = 0; i < SPECT_STATES; i++) {
         s.data.wave[i] = (weights[i] < 0.0f) ? 0.0f : weights[i];
@@ -113,6 +227,7 @@ Specton spect_wave(const float weights[SPECT_STATES]) {
 Specton spect_wave_uniform(void) {
     Specton s;
     int i;
+    s.id = 0;
     s.mode = SPECT_WAVE;
     for (i = 0; i < SPECT_STATES; i++) s.data.wave[i] = 0.1f;
     return s;
@@ -121,6 +236,7 @@ Specton spect_wave_uniform(void) {
 Specton spect_wave_single(uint8_t state, float weight) {
     Specton s;
     int i;
+    s.id = 0;
     s.mode = SPECT_WAVE;
     state = clamp_state(state);
     for (i = 0; i < SPECT_STATES; i++) s.data.wave[i] = 0.0f;
@@ -326,17 +442,15 @@ Specton spect_normalize(Specton s) {
 
 Specton spect_amplify(Specton s, float factor) {
     Specton out = spect_to_wave(s);
-    int i;
     if (factor < 0.0f) factor = 0.0f;
-    for (i = 0; i < SPECT_STATES; i++) out.data.wave[i] *= factor;
+    wave_scale_inplace(out.data.wave, factor);   /* F.1: SIMD-accelerated */
     return out;
 }
 
 Specton spect_attenuate(Specton s, float factor) {
     Specton out = spect_to_wave(s);
-    int i;
     if (factor < 1e-9f) factor = 1e-9f; /* avoid division by zero */
-    for (i = 0; i < SPECT_STATES; i++) out.data.wave[i] /= factor;
+    wave_scale_inplace(out.data.wave, 1.0f / factor);   /* F.1: SIMD-accelerated */
     return out;
 }
 
@@ -592,8 +706,7 @@ Specton spect_spread(Specton a, Specton b) {
     Specton wa = spect_to_wave(a);
     Specton wb = spect_to_wave(b);
     float w[SPECT_STATES];
-    int i;
-    for (i = 0; i < SPECT_STATES; i++) w[i] = wa.data.wave[i] + wb.data.wave[i];
+    wave_add_arrays(w, wa.data.wave, wb.data.wave);  /* F.1: SIMD-accelerated */
     wave_normalize_inplace(w);
     return spect_wave(w);
 }
@@ -602,11 +715,7 @@ Specton spect_interfere(Specton a, Specton b) {
     Specton wa = spect_to_wave(a);
     Specton wb = spect_to_wave(b);
     float w[SPECT_STATES];
-    int i;
-    for (i = 0; i < SPECT_STATES; i++) {
-        float diff = wa.data.wave[i] - wb.data.wave[i];
-        w[i] = (diff > 0.0f) ? diff : 0.0f;
-    }
+    wave_sub_clamp_arrays(w, wa.data.wave, wb.data.wave);  /* F.1: SIMD-accelerated */
     wave_normalize_inplace(w);
     return spect_wave(w);
 }
@@ -615,11 +724,7 @@ Specton spect_resonate(Specton a, Specton b) {
     Specton wa = spect_to_wave(a);
     Specton wb = spect_to_wave(b);
     float w[SPECT_STATES];
-    int i;
-    for (i = 0; i < SPECT_STATES; i++) {
-        w[i] = wa.data.wave[i] * wb.data.wave[i];
-        if (w[i] < 0.0f) w[i] = 0.0f;
-    }
+    wave_mul_arrays(w, wa.data.wave, wb.data.wave);  /* F.1: SIMD-accelerated */
     wave_normalize_inplace(w);
     return spect_wave(w);
 }
@@ -761,4 +866,64 @@ int spect_is_certain(Specton s) {
         return s.data.wave[pk] >= 0.99f;
     }
     return 0;
+}
+
+/* =========================================================================
+ * D.10 — Entanglement tracking
+ * ====================================================================== */
+
+/* Monotonically increasing ID counter; 0 means "no ID". */
+static int g_spect_id_counter = 1;
+
+/* Entangled pair registry: up to 256 pairs. */
+typedef struct { int id_a; int id_b; } SpectEntangledPair;
+static SpectEntangledPair g_entangled[256];
+static int g_entangled_count = 0;
+
+int spect_assign_id(Specton* s) {
+    if (!s) return 0;
+    int id = g_spect_id_counter++;
+    s->id = id;
+    return id;
+}
+
+void spect_entangle(int id_a, int id_b) {
+    if (g_entangled_count >= 256) return; /* registry full */
+    /* Avoid duplicate pairs */
+    for (int i = 0; i < g_entangled_count; i++) {
+        if ((g_entangled[i].id_a == id_a && g_entangled[i].id_b == id_b) ||
+            (g_entangled[i].id_a == id_b && g_entangled[i].id_b == id_a))
+            return; /* already registered */
+    }
+    g_entangled[g_entangled_count].id_a = id_a;
+    g_entangled[g_entangled_count].id_b = id_b;
+    g_entangled_count++;
+}
+
+int spect_entangle_partner(int id) {
+    if (id <= 0) return 0;
+    for (int i = 0; i < g_entangled_count; i++) {
+        if (g_entangled[i].id_a == id) return g_entangled[i].id_b;
+        if (g_entangled[i].id_b == id) return g_entangled[i].id_a;
+    }
+    return 0;
+}
+
+uint8_t spect_collapse_entangled(Specton* s, Specton* partner_out) {
+    if (!s) return 0;
+    uint8_t val = spect_collapse(*s);
+    /* Convert self to fixed */
+    s->mode = SPECT_FIXED;
+    s->data.fixed_val = val;
+    /* Collapse partner to same value (perfect correlation) */
+    if (partner_out) {
+        partner_out->mode = SPECT_FIXED;
+        partner_out->data.fixed_val = val;
+    }
+    return val;
+}
+
+void spect_entangle_reset(void) {
+    g_entangled_count = 0;
+    /* Don't reset ID counter — keep IDs unique across runs */
 }

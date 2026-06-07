@@ -541,6 +541,35 @@ NATIVE(bytes_write_file) {
     return val_bool(wrote == len);
 }
 
+/* bytes.append_file(path, buf|f32arr|i32arr) -> bool
+ * Like write_file but appends to the end of an existing file (creating it if
+ * absent).  Avoids the read-whole-file-then-rewrite pattern for logs/journals. */
+NATIVE(bytes_append_file) {
+    CHECK_ARGC(bytes.append_file, 2);
+    if (args[0]->type != VAL_STR || !args[0]->as.string) {
+        interp_error(interp, 0, "bytes.append_file: path must be a string");
+        return NULL;
+    }
+    const void* data = NULL;
+    size_t      len  = 0;
+    BytesBuf* b = as_buf(args[1]);
+    BytesArr* a = as_barr(args[1]);
+    if (b) {
+        data = b->data; len = b->len;
+    } else if (a) {
+        data = a->data;
+        len  = (size_t)a->len * (a->kind == BARR_F32 ? sizeof(float) : sizeof(int32_t));
+    } else {
+        interp_error(interp, 0, "bytes.append_file: arg must be buffer/f32arr/i32arr");
+        return NULL;
+    }
+    FILE* f = fopen(args[0]->as.string, "ab");
+    if (!f) return val_bool(0);
+    size_t wrote = (len > 0) ? fwrite(data, 1, len, f) : 0;
+    fclose(f);
+    return val_bool(wrote == len);
+}
+
 /* bytes.mmap(path) → buffer (memory-mapped, read-only on Windows;
  * falls back to read_file on non-Windows or on failure). */
 NATIVE(bytes_mmap) {
@@ -1209,6 +1238,7 @@ void modules_register_bytes_ns(Env* env) {
     /* binary file I/O */
     env_define(env, "read_file",        val_native(mod_bytes_read_file));
     env_define(env, "write_file",       val_native(mod_bytes_write_file));
+    env_define(env, "append_file",      val_native(mod_bytes_append_file));
     env_define(env, "mmap",             val_native(mod_bytes_mmap));
     /* streaming file I/O */
     env_define(env, "read_chunked",     val_native(mod_bytes_read_chunked));

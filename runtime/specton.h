@@ -15,12 +15,36 @@ typedef enum { SPECT_FIXED = 0, SPECT_RANGE = 1, SPECT_WAVE = 2 } SpectMode;
 
 typedef struct {
     SpectMode mode;
+    int id;   /* D.10: unique ID assigned at creation (0 = unregistered) */
     union {
         uint8_t fixed_val;
         struct { uint8_t lo; uint8_t hi; } range;
         float wave[SPECT_STATES];
     } data;
 } Specton;
+
+/* -------------------------------------------------------------------------
+ * D.10 — Entanglement tracking
+ * ---------------------------------------------------------------------- */
+
+/* Assign a fresh unique ID to a Specton (call after construction). */
+int spect_assign_id(Specton* s);
+
+/* Register an entangled pair by their IDs.
+ * After this call, collapsing either forces the other to collapse too. */
+void spect_entangle(int id_a, int id_b);
+
+/* Check if id is entangled.  Returns the partner ID, or 0 if none. */
+int spect_entangle_partner(int id);
+
+/* Collapse a Specton and propagate to its entangled partner if any.
+ * The partner's result is stored in *partner_out (may be NULL).
+ * The collapse value is the same for both (perfect correlation model).
+ * Returns the collapsed state (0-9). */
+uint8_t spect_collapse_entangled(Specton* s, Specton* partner_out);
+
+/* Clear the global entanglement registry (call between interpreter runs). */
+void spect_entangle_reset(void);
 
 /* -------------------------------------------------------------------------
  * Constructors

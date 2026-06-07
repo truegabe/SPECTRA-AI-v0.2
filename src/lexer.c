@@ -28,6 +28,8 @@ static const KwEntry s_keywords[] = {
     { "for",      TOK_FOR       },
     { "while",    TOK_WHILE     },
     { "return",   TOK_RETURN    },
+    { "raise",    TOK_RAISE     },
+    { "requires", TOK_REQUIRES  },
     { "import",   TOK_IMPORT    },
     { "from",     TOK_FROM      },
     { "as",       TOK_AS        },
@@ -53,6 +55,40 @@ static const KwEntry s_keywords[] = {
     { "byte",     TOK_TY_BYTE   },
     { "decint",   TOK_TY_DECINT },
     { "wavfloat", TOK_TY_WAVFLOAT },
+    { "try",      TOK_TRY        },
+    { "except",   TOK_EXCEPT     },
+    { "break",     TOK_BREAK      },
+    { "continue",  TOK_CONTINUE   },
+    { "agent",     TOK_AGENT      },
+    { "on",        TOK_ON         },
+    { "reflect",   TOK_REFLECT    },
+    { "federated", TOK_FEDERATED  },
+    { "spawn",     TOK_SPAWN      },
+    { "loop",      TOK_LOOP       },
+    { "repeat",    TOK_REPEAT     },
+    { "is",        TOK_IS         },
+    { "think",     TOK_THINK      },
+    { "emit",      TOK_EMIT       },
+    { "drift",     TOK_DRIFT      },
+    { "when",      TOK_WHEN       },
+    { "pipeline",  TOK_PIPELINE   },
+    { "step",      TOK_STEP       },
+    { "test",      TOK_TEST_KW    },
+    { "expect",    TOK_EXPECT     },
+    { "object",    TOK_OBJECT_KW  },
+    { "show",      TOK_SHOW_KW    },
+    { "yield",     TOK_YIELD      },
+    { "enum",      TOK_ENUM       },
+    { "lambda",    TOK_LAMBDA     },
+    { "predict",   TOK_PREDICT    },
+    { "seconds",   TOK_SECONDS    },
+    { "var",           TOK_VAR_KW        },
+    { "super",         TOK_SUPER_KW      },
+    { "probabilistic", TOK_PROBABILISTIC },
+    { "observe",       TOK_OBSERVE_KW    },
+    { "with",          TOK_WITH          },
+    { "async",         TOK_ASYNC         },
+    { "await",         TOK_AWAIT         },
     { NULL, 0 }
 };
 
@@ -234,7 +270,7 @@ static void lex_number(Lexer* lex) {
         t->kind = TOK_INT_LIT;
         t->line = start_line;
         t->col  = start_col;
-        strncpy(t->text, buf, sizeof(t->text) - 1);
+        snprintf(t->text, sizeof(t->text), "%s", buf);
         t->data.int_val = (int64_t)strtoll(buf, NULL, 16);
         return;
     }
@@ -250,7 +286,7 @@ static void lex_number(Lexer* lex) {
         t->kind = TOK_INT_LIT;
         t->line = start_line;
         t->col  = start_col;
-        strncpy(t->text, buf, sizeof(t->text) - 1);
+        snprintf(t->text, sizeof(t->text), "%s", buf);
         t->data.int_val = (int64_t)strtoll(buf + 2, NULL, 2);
         return;
     }
@@ -266,7 +302,7 @@ static void lex_number(Lexer* lex) {
         t->kind = TOK_INT_LIT;
         t->line = start_line;
         t->col  = start_col;
-        strncpy(t->text, buf, sizeof(t->text) - 1);
+        snprintf(t->text, sizeof(t->text), "%s", buf);
         t->data.int_val = (int64_t)strtoll(buf + 2, NULL, 8);
         return;
     }
@@ -300,7 +336,7 @@ static void lex_number(Lexer* lex) {
     Token* t = emit_tok_raw(lex);
     t->line = start_line;
     t->col  = start_col;
-    strncpy(t->text, buf, sizeof(t->text) - 1);
+    snprintf(t->text, sizeof(t->text), "%s", buf);
     if (is_float) {
         t->kind = TOK_FLOAT_LIT;
         t->data.float_val = atof(buf);
@@ -308,6 +344,67 @@ static void lex_number(Lexer* lex) {
         t->kind = TOK_INT_LIT;
         t->data.int_val = (int64_t)strtoll(buf, NULL, 10);
     }
+}
+
+/* =========================================================
+ * Triple-quoted string: """...""" or '''...'''
+ * ========================================================= */
+static void lex_triple_string(Lexer* lex, char delim) {
+    int start_line = lex->line;
+    int start_col  = lex->col;
+    /* Opening triple already consumed by caller */
+
+    size_t cap = 256;
+    size_t len = 0;
+    char*  buf = (char*)malloc(cap);
+
+    while (lex_cur(lex) != '\0') {
+        /* Check for closing triple */
+        if (lex_cur(lex) == delim && lex_peek(lex, 1) == delim && lex_peek(lex, 2) == delim) {
+            lex_advance(lex); lex_advance(lex); lex_advance(lex); /* consume """ */
+            break;
+        }
+        char c = lex_advance(lex);
+        if (len + 1 >= cap) { cap *= 2; buf = (char*)realloc(buf, cap); }
+        buf[len++] = c;
+    }
+    buf[len] = '\0';
+
+    Token* t = emit_tok_raw(lex);
+    t->kind = TOK_STR_LIT;
+    t->line = start_line;
+    t->col  = start_col;
+    snprintf(t->text, sizeof(t->text), "\"\"\"%.*s\"\"\"", (int)(len > 20 ? 20 : len), buf);
+    t->data.c_code = buf;
+}
+
+/* =========================================================
+ * Raw string: r"..." or r'...'
+ * ========================================================= */
+static void lex_raw_string(Lexer* lex, char delim) {
+    int start_line = lex->line;
+    int start_col  = lex->col;
+    /* 'r' and opening delimiter already consumed by caller */
+
+    size_t cap = 128;
+    size_t len = 0;
+    char*  buf = (char*)malloc(cap);
+
+    while (lex_cur(lex) != '\0' && lex_cur(lex) != delim) {
+        char c = lex_advance(lex);
+        if (len + 1 >= cap) { cap *= 2; buf = (char*)realloc(buf, cap); }
+        buf[len++] = c;
+    }
+    if (lex_cur(lex) == delim) lex_advance(lex);
+    else lex_error(lex, "line %d: unterminated raw string", start_line);
+    buf[len] = '\0';
+
+    Token* t = emit_tok_raw(lex);
+    t->kind = TOK_STR_LIT;
+    t->line = start_line;
+    t->col  = start_col;
+    snprintf(t->text, sizeof(t->text), "r\"%.*s\"", (int)(len > 28 ? 28 : len), buf);
+    t->data.c_code = buf;
 }
 
 /* =========================================================
@@ -326,7 +423,17 @@ static void lex_string(Lexer* lex, char delim) {
     while (lex_cur(lex) != '\0' && lex_cur(lex) != delim) {
         char c = lex_advance(lex);
         if (c == '\\') {
-            char esc = lex_advance(lex);
+            /* Guard against `\` at literal end-of-input (no following char).
+             * `\"` (escape + delimiter) is still a valid escape and must
+             * not be treated as "trailing backslash" here.               */
+            char esc = lex_cur(lex);
+            if (esc == '\0') {
+                if (len + 1 >= cap) { cap *= 2; buf = (char*)realloc(buf, cap); }
+                buf[len++] = '\\';
+                continue;  /* outer loop will exit and report unterminated */
+            }
+            lex_advance(lex);   /* now consume the escape char */
+            int recognised = 1;
             switch (esc) {
                 case 'n':  c = '\n'; break;
                 case 't':  c = '\t'; break;
@@ -335,7 +442,19 @@ static void lex_string(Lexer* lex, char delim) {
                 case '\'': c = '\''; break;
                 case '0':  c = '\0'; break;
                 case 'r':  c = '\r'; break;
-                default:   c = esc;  break;
+                default:   recognised = 0; break;
+            }
+            /* Unrecognised escapes (\s, \d, \w, \S, \D, \W, \b ...) preserve
+             * the backslash so regex / external syntaxes get them intact.
+             * "\s" therefore yields the 2-byte string \s, not just s.       */
+            if (!recognised) {
+                if (len + 2 >= cap) {
+                    cap *= 2;
+                    buf = (char*)realloc(buf, cap);
+                }
+                buf[len++] = '\\';
+                buf[len++] = esc;
+                continue;
             }
         }
         if (len + 1 >= cap) {
@@ -375,7 +494,8 @@ static void lex_wave_literal(Lexer* lex) {
 
     /* We've already seen '~'.  The next char is '{' or '!' */
     lex_advance(lex); /* consume '~' */
-    if (lex_cur(lex) == '!') lex_advance(lex); /* optional '!' */
+    int normalize = 0;
+    if (lex_cur(lex) == '!') { normalize = 1; lex_advance(lex); } /* optional '!' */
     if (lex_cur(lex) == '{') lex_advance(lex); else {
         lex_error(lex, "line %d: expected '{' in wave literal", start_line);
         return;
@@ -427,11 +547,20 @@ static void lex_wave_literal(Lexer* lex) {
         if (lex_cur(lex) == ',') lex_advance(lex); /* optional comma */
     }
 
+    /* Normalize if ~!{...}~ syntax */
+    if (normalize) {
+        float sum = 0.0f;
+        for (int i = 0; i < 10; i++) sum += weights[i];
+        if (sum > 0.0f) {
+            for (int i = 0; i < 10; i++) weights[i] /= sum;
+        }
+    }
+
     Token* t = emit_tok_raw(lex);
     t->kind = TOK_WAVE_LIT;
     t->line = start_line;
     t->col  = start_col;
-    snprintf(t->text, sizeof(t->text), "~{...}~");
+    snprintf(t->text, sizeof(t->text), normalize ? "~!{...}~" : "~{...}~");
     memcpy(t->data.wave_weights, weights, sizeof(weights));
 }
 
@@ -573,13 +702,49 @@ static void lex_at(Lexer* lex) {
         snprintf(t->text, sizeof(t->text), "@c_inline");
         t->data.c_code = code;
     } else {
-        /* Regular decorator */
+        /* Regular decorator.
+         * If the decorator is followed immediately by '(N)' where N is an
+         * integer literal (e.g. @time_cap(1)), absorb the argument and
+         * encode it in dec_name as "time_cap(1)" so callers can extract it.
+         * This keeps the Token count identical for existing decorators. */
+        char dec_full[64];
+        snprintf(dec_full, sizeof(dec_full), "%.63s", name);
+
+        if (lex_cur(lex) == '(') {
+            /* Peek ahead: collect digits inside the parens, ignore spaces */
+            int tmp = lex->pos + 1; /* skip '(' */
+            while (lex->src[tmp] == ' ' || lex->src[tmp] == '\t') tmp++;
+            int num_start = tmp;
+            int negative = 0;
+            if (lex->src[tmp] == '-') { negative = 1; tmp++; }
+            int num_end = tmp;
+            while (lex->src[num_end] >= '0' && lex->src[num_end] <= '9') num_end++;
+            /* Skip trailing spaces then require ')' */
+            int after = num_end;
+            while (lex->src[after] == ' ' || lex->src[after] == '\t') after++;
+            if (num_end > (negative ? tmp : num_start) && lex->src[after] == ')') {
+                /* Consume '(', digits, ')' in the actual stream */
+                lex_advance(lex); /* '(' */
+                /* skip leading spaces */
+                while (lex_cur(lex) == ' ' || lex_cur(lex) == '\t') lex_advance(lex);
+                char num_buf[32]; int nb = 0;
+                if (lex_cur(lex) == '-') { num_buf[nb++] = lex_advance(lex); }
+                while (lex_cur(lex) >= '0' && lex_cur(lex) <= '9' && nb < 30)
+                    num_buf[nb++] = lex_advance(lex);
+                num_buf[nb] = '\0';
+                /* skip trailing spaces */
+                while (lex_cur(lex) == ' ' || lex_cur(lex) == '\t') lex_advance(lex);
+                lex_advance(lex); /* ')' */
+                snprintf(dec_full, sizeof(dec_full), "%s(%s)", name, num_buf);
+            }
+        }
+
         Token* t = emit_tok_raw(lex);
         t->kind = TOK_DECORATOR;
         t->line = start_line;
         t->col  = start_col;
-        snprintf(t->text, sizeof(t->text), "@%s", name);
-        strncpy(t->data.dec_name, name, sizeof(t->data.dec_name) - 1);
+        snprintf(t->text, sizeof(t->text), "@%s", dec_full);
+        snprintf(t->data.dec_name, sizeof(t->data.dec_name), "%.63s", dec_full);
     }
 }
 
@@ -602,7 +767,7 @@ static void lex_ident_or_kw(Lexer* lex) {
     t->kind = kind;
     t->line = start_line;
     t->col  = start_col;
-    strncpy(t->text, buf, sizeof(t->text) - 1);
+    snprintf(t->text, sizeof(t->text), "%s", buf);
 
     if (kind == TOK_TRUE) {
         t->data.int_val = 1;
@@ -622,19 +787,35 @@ int lexer_tokenize(Lexer* lex) {
     /* Bootstrap: handle any leading blank/comment lines, then first indent */
     int at_line_start = 1;
     int first_line    = 1;
+    /* Tracks nesting depth of (), [], {}. While > 0, NEWLINE/INDENT/DEDENT
+     * are suppressed so expressions can naturally span multiple lines:
+     *
+     *   items = list(
+     *       1,
+     *       2,
+     *   )
+     */
+    int paren_depth = 0;
 
     while (!lex->had_error) {
         /* --- Beginning of a new line attempt --- */
-        if (at_line_start) {
+        if (at_line_start && paren_depth == 0) {
             /* Check if this line is blank or comment-only */
             int sp = count_leading_spaces(lex);
             if (sp == -1) {
                 /* blank / comment-only line — skip it */
-                /* Advance past leading spaces and through to the newline */
+                /* Advance past leading spaces and through to the newline.
+                 * Must handle CRLF (\r\n) as well as LF (\n) line endings.
+                 * In binary-mode reads, \r is NOT stripped by the OS, so we
+                 * skip it explicitly before checking for the \n. */
                 while (lex_cur(lex) == ' ' || lex_cur(lex) == '\t') lex_advance(lex);
                 if (lex_cur(lex) == '#') skip_comment(lex);
+                if (lex_cur(lex) == '\r') lex_advance(lex); /* skip CR in CRLF */
                 if (lex_cur(lex) == '\n') { lex_advance(lex); continue; }
                 if (lex_cur(lex) == '\0') break;
+                /* Any other character here is unreachable in well-formed source,
+                 * but advance to avoid an infinite loop on corrupt input. */
+                lex_advance(lex);
                 continue;
             }
             /* Non-blank line: advance past the spaces (count_leading_spaces
@@ -653,11 +834,14 @@ int lexer_tokenize(Lexer* lex) {
 
         char c = lex_cur(lex);
 
-        /* End of line */
+        /* End of line — but inside (), [], or {} we treat newlines as plain
+         * whitespace so multi-line literals work without continuation chars. */
         if (c == '\n') {
-            emit_tok(lex, TOK_NEWLINE, lex->line, lex->col);
+            if (paren_depth == 0) {
+                emit_tok(lex, TOK_NEWLINE, lex->line, lex->col);
+                at_line_start = 1;
+            }
             lex_advance(lex);
-            at_line_start = 1;
             continue;
         }
         if (c == '\r') { lex_advance(lex); continue; }
@@ -826,6 +1010,13 @@ int lexer_tokenize(Lexer* lex) {
             continue;
         }
 
+        /* |> → pipe operator */
+        if (c == '|' && lex_peek(lex, 1) == '>') {
+            lex_advance(lex); lex_advance(lex);
+            emit_tok(lex, TOK_PIPE, cur_line, cur_col);
+            continue;
+        }
+
         /* |[ → range literal */
         if (c == '|' && lex_peek(lex, 1) == '[') {
             lex_range_literal(lex);
@@ -847,7 +1038,13 @@ int lexer_tokenize(Lexer* lex) {
 
         /* Strings */
         if (c == '"' || c == '\'') {
-            lex_string(lex, c);
+            /* Check for triple-quoted: """ or ''' */
+            if (lex_peek(lex, 1) == c && lex_peek(lex, 2) == c) {
+                lex_advance(lex); lex_advance(lex); lex_advance(lex); /* consume opening triple */
+                lex_triple_string(lex, c);
+            } else {
+                lex_string(lex, c);
+            }
             continue;
         }
 
@@ -857,9 +1054,74 @@ int lexer_tokenize(Lexer* lex) {
             continue;
         }
 
+        /* r-strings: r"..." or r'...' */
+        if ((c == 'r' || c == 'R') && (lex_peek(lex, 1) == '"' || lex_peek(lex, 1) == '\'')) {
+            int start_line_r = lex->line;
+            int start_col_r  = lex->col;
+            (void)start_line_r; (void)start_col_r;
+            lex_advance(lex); /* consume 'r' */
+            char rdelim = lex_cur(lex);
+            lex_advance(lex); /* consume opening quote */
+            lex_raw_string(lex, rdelim);
+            continue;
+        }
+
+        /* f-strings: f"..." or f'...' */
+        if ((c == 'f' || c == 'F') && (lex_peek(lex, 1) == '"' || lex_peek(lex, 1) == '\'')) {
+            int start_line = lex->line;
+            int start_col  = lex->col;
+            lex_advance(lex); /* consume 'f' or 'F' */
+            char delim = lex_cur(lex);
+            lex_advance(lex); /* consume opening quote */
+
+            /* collect raw f-string content (keep {} intact for parser) */
+            size_t cap = 256;
+            size_t len = 0;
+            char*  fbuf = (char*)malloc(cap);
+
+            while (lex_cur(lex) != '\0' && lex_cur(lex) != delim) {
+                char ch = lex_advance(lex);
+                if (ch == '\\') {
+                    char esc = lex_advance(lex);
+                    switch (esc) {
+                        case 'n':  ch = '\n'; break;
+                        case 't':  ch = '\t'; break;
+                        case '\\': ch = '\\'; break;
+                        case '"':  ch = '"';  break;
+                        case '\'': ch = '\''; break;
+                        default:
+                            if (len + 2 >= cap) { cap *= 2; fbuf = (char*)realloc(fbuf, cap); }
+                            fbuf[len++] = '\\';
+                            ch = esc;
+                            break;
+                    }
+                }
+                if (len + 1 >= cap) { cap *= 2; fbuf = (char*)realloc(fbuf, cap); }
+                fbuf[len++] = ch;
+            }
+            if (lex_cur(lex) == delim) lex_advance(lex);
+            else lex_error(lex, "line %d: unterminated f-string", start_line);
+            fbuf[len] = '\0';
+
+            Token* t = emit_tok_raw(lex);
+            t->kind = TOK_FSTR_LIT;
+            t->line = start_line;
+            t->col  = start_col;
+            snprintf(t->text, sizeof(t->text), "f\"...\"");
+            t->data.c_code = fbuf;
+            continue;
+        }
+
         /* Identifiers / keywords */
         if (isalpha((unsigned char)c) || c == '_') {
             lex_ident_or_kw(lex);
+            continue;
+        }
+
+        /* // floor division */
+        if (c == '/' && lex_peek(lex, 1) == '/') {
+            lex_advance(lex); lex_advance(lex);
+            emit_tok(lex, TOK_FLOOR_DIV, cur_line, cur_col);
             continue;
         }
 
@@ -869,18 +1131,35 @@ int lexer_tokenize(Lexer* lex) {
             case '/': emit_tok(lex, TOK_SLASH,     cur_line, cur_col); break;
             case '%': emit_tok(lex, TOK_PERCENT,   cur_line, cur_col); break;
             case '?': emit_tok(lex, TOK_OBSERVE,   cur_line, cur_col); break;
-            case '(': emit_tok(lex, TOK_LPAREN,    cur_line, cur_col); break;
-            case ')': emit_tok(lex, TOK_RPAREN,    cur_line, cur_col); break;
-            case '[': emit_tok(lex, TOK_LBRACKET,  cur_line, cur_col); break;
-            case ']': emit_tok(lex, TOK_RBRACKET,  cur_line, cur_col); break;
-            case '{': emit_tok(lex, TOK_LBRACE,    cur_line, cur_col); break;
-            case '}': emit_tok(lex, TOK_RBRACE,    cur_line, cur_col); break;
+            case '(': emit_tok(lex, TOK_LPAREN,    cur_line, cur_col); paren_depth++; break;
+            case ')': emit_tok(lex, TOK_RPAREN,    cur_line, cur_col); if (paren_depth > 0) paren_depth--; break;
+            case '[': emit_tok(lex, TOK_LBRACKET,  cur_line, cur_col); paren_depth++; break;
+            case ']': emit_tok(lex, TOK_RBRACKET,  cur_line, cur_col); if (paren_depth > 0) paren_depth--; break;
+            case '{': emit_tok(lex, TOK_LBRACE,    cur_line, cur_col); paren_depth++; break;
+            case '}': emit_tok(lex, TOK_RBRACE,    cur_line, cur_col); if (paren_depth > 0) paren_depth--; break;
             case ',': emit_tok(lex, TOK_COMMA,     cur_line, cur_col); break;
-            case ':': emit_tok(lex, TOK_COLON,     cur_line, cur_col); break;
+            case ':':
+                if (lex_cur(lex) == '=') {
+                    lex_advance(lex);
+                    emit_tok(lex, TOK_WALRUS, cur_line, cur_col);
+                } else {
+                    emit_tok(lex, TOK_COLON, cur_line, cur_col);
+                }
+                break;
             case ';': emit_tok(lex, TOK_SEMICOLON, cur_line, cur_col); break;
             default:
-                lex_error(lex, "line %d col %d: unexpected character '%c' (0x%02x)",
-                          cur_line, cur_col, c, (unsigned char)c);
+                if ((unsigned char)c >= 0x80) {
+                    /* A non-ASCII byte outside strings/comments is almost always
+                     * a smart quote, em-dash, or other Unicode punctuation that
+                     * slipped in from a copy-paste.  Say so plainly. */
+                    lex_error(lex, "line %d col %d: non-ASCII byte 0x%02x in source "
+                                   "(SPECTRA code must be ASCII; check for smart "
+                                   "quotes, em-dashes, or other Unicode punctuation)",
+                              cur_line, cur_col, (unsigned char)c);
+                } else {
+                    lex_error(lex, "line %d col %d: unexpected character '%c' (0x%02x)",
+                              cur_line, cur_col, c, (unsigned char)c);
+                }
                 break;
         }
     }
@@ -901,6 +1180,16 @@ int lexer_tokenize(Lexer* lex) {
 
 Lexer* lexer_new(const char* source) {
     Lexer* lex = (Lexer*)calloc(1, sizeof(Lexer));
+    /* Skip a leading UTF-8 byte-order mark (EF BB BF) if present.
+     * Editors and PowerShell's default UTF-8 writer prepend a BOM that the
+     * lexer would otherwise hit as an "unexpected character" and abort.
+     * Stripping it here makes BOM-prefixed source files Just Work. */
+    if (source &&
+        (unsigned char)source[0] == 0xEF &&
+        (unsigned char)source[1] == 0xBB &&
+        (unsigned char)source[2] == 0xBF) {
+        source += 3;
+    }
     lex->src          = source;
     lex->pos          = 0;
     lex->line         = 1;
@@ -921,7 +1210,7 @@ void lexer_free(Lexer* lex) {
     /* Free heap strings in tokens */
     for (int i = 0; i < lex->tok_count; i++) {
         Token* t = &lex->tokens[i];
-        if (t->kind == TOK_C_INLINE_START || t->kind == TOK_STR_LIT) {
+        if (t->kind == TOK_C_INLINE_START || t->kind == TOK_STR_LIT || t->kind == TOK_FSTR_LIT) {
             free(t->data.c_code);
             t->data.c_code = NULL;
         }

@@ -155,6 +155,20 @@ void node_free(ASTNode* n) {
             nodelist_free(&n->as.while_stmt.body);
             break;
 
+        case ND_BREAK:
+        case ND_CONTINUE:
+            /* no heap children */
+            break;
+
+        case ND_TRY:
+            for (int i = 0; i < n->as.try_stmt.try_body.count; i++)
+                node_free(n->as.try_stmt.try_body.items[i]);
+            nodelist_free(&n->as.try_stmt.try_body);
+            for (int i = 0; i < n->as.try_stmt.handler.count; i++)
+                node_free(n->as.try_stmt.handler.items[i]);
+            nodelist_free(&n->as.try_stmt.handler);
+            break;
+
         case ND_MATCH:
             node_free(n->as.match.subject);
             for (int i = 0; i < n->as.match.cases.count; i++)
@@ -217,6 +231,9 @@ void node_free(ASTNode* n) {
             break;
 
         case ND_INT_LIT:
+            free(n->as.int_lit.big);   /* NULL for normal int64 literals */
+            break;
+
         case ND_FLOAT_LIT:
         case ND_BOOL_LIT:
         case ND_NULL_LIT:
@@ -245,6 +262,171 @@ void node_free(ASTNode* n) {
             node_free(n->as.range_expr.step);
             break;
 
+        case ND_AGENT_DEF:
+            for (int i = 0; i < n->as.agent_def.handlers.count; i++)
+                node_free(n->as.agent_def.handlers.items[i]);
+            nodelist_free(&n->as.agent_def.handlers);
+            break;
+
+        case ND_ON_HANDLER:
+            for (int i = 0; i < n->as.on_handler.body.count; i++)
+                node_free(n->as.on_handler.body.items[i]);
+            nodelist_free(&n->as.on_handler.body);
+            break;
+
+        case ND_REFLECT_STMT:
+            node_free(n->as.reflect_stmt.expr);
+            break;
+
+        case ND_FEDERATED_EXPR:
+            node_free(n->as.federated_expr.question);
+            node_free(n->as.federated_expr.min_votes);
+            node_free(n->as.federated_expr.timeout);
+            break;
+
+        case ND_SPAWN_STMT:
+            for (int i = 0; i < n->as.spawn_stmt.body.count; i++)
+                node_free(n->as.spawn_stmt.body.items[i]);
+            nodelist_free(&n->as.spawn_stmt.body);
+            break;
+
+        case ND_DESTRUCT_ASSIGN:
+            node_free(n->as.destruct_assign.value);
+            break;
+
+        case ND_LOOP_STMT:
+            for (int i = 0; i < n->as.loop_stmt.body.count; i++)
+                node_free(n->as.loop_stmt.body.items[i]);
+            nodelist_free(&n->as.loop_stmt.body);
+            break;
+
+        case ND_REPEAT_STMT:
+            node_free(n->as.repeat_stmt.count_expr);
+            for (int i = 0; i < n->as.repeat_stmt.body.count; i++)
+                node_free(n->as.repeat_stmt.body.items[i]);
+            nodelist_free(&n->as.repeat_stmt.body);
+            break;
+
+        case ND_THINK_STMT:
+            for (int i = 0; i < n->as.think_stmt.body.count; i++)
+                node_free(n->as.think_stmt.body.items[i]);
+            nodelist_free(&n->as.think_stmt.body);
+            break;
+
+        case ND_EMIT_STMT:
+            node_free(n->as.emit_stmt.expr);
+            break;
+
+        case ND_DRIFT_DEF:
+            node_free(n->as.drift_def.init_val);
+            break;
+
+        case ND_WHEN_STMT:
+            node_free(n->as.when_stmt.cond);
+            for (int i = 0; i < n->as.when_stmt.body.count; i++)
+                node_free(n->as.when_stmt.body.items[i]);
+            nodelist_free(&n->as.when_stmt.body);
+            break;
+
+        case ND_PIPELINE_DEF:
+            for (int i = 0; i < n->as.pipeline_def.step_count; i++)
+                node_free(n->as.pipeline_def.step_funcs[i]);
+            break;
+
+        case ND_TEST_BLOCK:
+            for (int i = 0; i < n->as.test_block.body.count; i++)
+                node_free(n->as.test_block.body.items[i]);
+            nodelist_free(&n->as.test_block.body);
+            break;
+
+        case ND_EXPECT_STMT:
+            node_free(n->as.expect_stmt.expr);
+            break;
+
+        case ND_ON_CHANGE:
+            for (int i = 0; i < n->as.on_change.body.count; i++)
+                node_free(n->as.on_change.body.items[i]);
+            nodelist_free(&n->as.on_change.body);
+            break;
+
+        case ND_OBJECT_DEF:
+            for (int i = 0; i < n->as.object_def.dim_count; i++)
+                node_free(n->as.object_def.dims[i].init_expr);
+            node_free(n->as.object_def.predict_duration);
+            node_free(n->as.object_def.predict_step);
+            for (int i = 0; i < n->as.object_def.predict_body.count; i++)
+                node_free(n->as.object_def.predict_body.items[i]);
+            nodelist_free(&n->as.object_def.predict_body);
+            break;
+
+        case ND_SHOW_STMT:
+            /* free expression-list form children */
+            for (int i = 0; i < n->as.show_stmt.exprs.count; i++)
+                node_free(n->as.show_stmt.exprs.items[i]);
+            nodelist_free(&n->as.show_stmt.exprs);
+            break;
+
+        case ND_RAISE:
+            node_free(n->as.raise_stmt.expr);
+            break;
+
+        case ND_LIST_COMP:
+            node_free(n->as.list_comp.expr);
+            node_free(n->as.list_comp.iterable);
+            if (n->as.list_comp.cond) node_free(n->as.list_comp.cond);
+            break;
+
+        case ND_DICT_COMP:
+            node_free(n->as.dict_comp.key_expr);
+            node_free(n->as.dict_comp.val_expr);
+            node_free(n->as.dict_comp.iterable);
+            if (n->as.dict_comp.cond) node_free(n->as.dict_comp.cond);
+            break;
+
+        case ND_YIELD:
+            node_free(n->as.yield_stmt.value);
+            break;
+
+        case ND_ENUM_DEF:
+            /* no heap children — all data is in fixed-size arrays */
+            break;
+
+        case ND_WALRUS:
+            if (n->as.walrus.value) node_free(n->as.walrus.value);
+            break;
+
+        case ND_PREDICT_LOOP:
+            node_free(n->as.predict_loop.duration);
+            node_free(n->as.predict_loop.step_size);
+            for (int i = 0; i < n->as.predict_loop.body.count; i++)
+                node_free(n->as.predict_loop.body.items[i]);
+            nodelist_free(&n->as.predict_loop.body);
+            break;
+
+        case ND_SLICE:
+            node_free(n->as.slice.object);
+            if (n->as.slice.start) node_free(n->as.slice.start);
+            if (n->as.slice.stop)  node_free(n->as.slice.stop);
+            if (n->as.slice.step)  node_free(n->as.slice.step);
+            break;
+
+        case ND_SPREAD_ARG:
+            node_free(n->as.spread_arg.expr);
+            break;
+
+        case ND_OBSERVE_BLOCK:
+            for (int i = 0; i < n->as.observe_block.body.count; i++)
+                node_free(n->as.observe_block.body.items[i]);
+            nodelist_free(&n->as.observe_block.body);
+            break;
+
+        case ND_WITH:
+            node_free(n->as.with_stmt.expr);
+            for (int i = 0; i < n->as.with_stmt.body.count; i++)
+                node_free(n->as.with_stmt.body.items[i]);
+            nodelist_free(&n->as.with_stmt.body);
+            break;
+
         default:
             break;
     }
@@ -261,14 +443,24 @@ const char* node_kind_name(NodeKind k) {
         "PROGRAM",     "IMPORT",
         "FUNC_DEF",    "STRUCT_DEF",   "PARAM",       "FIELD_DEF",
         "ASSIGN",      "AUG_ASSIGN",   "RETURN",
-        "IF",          "WAVE_IF",      "FOR",          "WAVE_FOR",   "WHILE",
+        "IF",          "WAVE_IF",      "FOR",          "WAVE_FOR",   "WHILE",    "TRY",
+        "BREAK",       "CONTINUE",
         "MATCH",       "MATCH_CASE",
         "EXPR_STMT",   "FREE",         "C_INLINE",
         "BINARY",      "UNARY",        "CALL",         "METHOD_CALL",
         "INDEX",       "ATTRIBUTE",    "IDENT",
         "INT_LIT",     "FLOAT_LIT",    "STR_LIT",      "BOOL_LIT",   "NULL_LIT",
-        "WAVE_LIT",    "RANGE_LIT",    "ARRAY_LIT",
-        "ALLOC",       "RANGE_EXPR"
+        "WAVE_LIT",    "RANGE_LIT",    "ARRAY_LIT",    "DICT_LIT",   "FSTR_LIT",
+        "ALLOC",       "RANGE_EXPR",
+        "AGENT_DEF",   "ON_HANDLER",  "REFLECT_STMT", "FEDERATED_EXPR",
+        "SPAWN_STMT",
+        "DESTRUCT_ASSIGN", "LOOP_STMT", "REPEAT_STMT",
+        "THINK_STMT", "EMIT_STMT", "DRIFT_DEF", "WHEN_STMT",
+        "PIPELINE_DEF", "TEST_BLOCK", "EXPECT_STMT", "ON_CHANGE",
+        "OBJECT_DEF", "SHOW_STMT", "RAISE", "REQUIRES", "LIST_COMP",
+        "DICT_COMP", "YIELD", "ENUM_DEF", "WALRUS",
+        "PREDICT_LOOP",
+        "SLICE", "SPREAD_ARG", "OBSERVE_BLOCK", "WITH"
     };
     if (k >= 0 && k < ND_COUNT) return names[k];
     return "?";
@@ -291,15 +483,25 @@ const char* tok_kind_name(TokKind k) {
         /* type keywords */
         "spect", "int", "float", "str", "bool", "byte", "decint", "wavfloat",
         /* operators */
-        "+", "-", "*", "/", "%", "**", "@", "~>", "<~", "><", "<>", "?", "~=",
+        "+", "-", "*", "/", "%", "**", "//", "f\"...\"", "try", "except", "break", "continue", "@", "~>", "<~", "><", "<>", "?", "~=",
         "==", "!=", "<", ">", "<=", ">=",
-        "=", "+=", "-=", "*=", "->", "..",
+        ":=", "=", "+=", "-=", "*=", "->", "..",
         /* delimiters */
         "(", ")", "[", "]", "{", "}",
         ",", ".", ":", ";",
         /* special */
         "@decorator", "@c_inline",
-        "NEWLINE", "INDENT", "DEDENT", "EOF", "IDENT"
+        "NEWLINE", "INDENT", "DEDENT", "EOF", "IDENT",
+        "agent", "on", "reflect", "federated", "listen",
+        "pipe", "spawn",
+        "loop", "repeat", "is", "think", "emit", "drift", "when",
+        "pipeline", "step", "test", "expect",
+        "object", "show", "raise", "requires", "yield", "enum",
+        "lambda",
+        "predict", "seconds", "var", "super",
+        "probabilistic",
+        "observe",
+        "with"
     };
     if (k >= 0 && k < TOK_COUNT) return names[k];
     return "?";

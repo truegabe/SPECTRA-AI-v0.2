@@ -86,7 +86,82 @@ typedef enum {
     /* ---- Control ---- */
     OP_HALT         = 42,  /* stop execution                             */
 
-    OP_COUNT        = 43
+    /* ---- Extra arithmetic ---- */
+    OP_FLOOR_DIV    = 43,  /* integer / float floor division (//)        */
+
+    /* ---- Extra collections ---- */
+    OP_MAKE_MAP     = 44,  /* operand = n_pairs; pop 2n → push VAL_MAP   */
+
+    /* ---- Membership test ---- */
+    OP_IN           = 45,  /* pop container, pop item; push bool (item in container) */
+
+    /* ---- Try / except ---- */
+    OP_TRY_BEGIN    = 46,  /* push try frame; encoding after opcode byte:
+                              handler_offset lo, handler_offset hi  (2 bytes LE)
+                              exc_var_si lo,     exc_var_si hi      (2 bytes LE)
+                              exc_var_si == 0xFFFF means no binding              */
+    OP_TRY_END      = 47,  /* pop try frame on successful try-body completion    */
+
+    /* ---- Module import ---- */
+    OP_IMPORT_MOD   = 48,  /* load a built-in module into globals; encoding:
+                              mod_name_si lo, mod_name_si hi  (2 bytes LE)
+                              alias_si lo,    alias_si hi     (2 bytes LE)
+                              name_count                      (1 byte)
+                              name_si[0..name_count-1]        (2 bytes LE each)
+                              name_count==0 means import everything
+                              alias_si == mod_name_si means no aliasing          */
+
+    /* ---- User exception ---- */
+    OP_RAISE        = 49,  /* pop top-of-stack as error message string; raise    */
+
+    /* ---- Result propagation ---- */
+    OP_RESULT_CHECK = 50,  /* peek TOS: if it is an err-result map, pop it and
+                              OP_RETURN the err-result from the current frame;
+                              otherwise leave TOS unchanged (ok path continues)  */
+
+    /* ---- Agentic / reactive primitives (Tier 3) ---- */
+    OP_SIG_CLEAR    = 51,  /* clear RETURN/BREAK/CONTINUE signals (not ERROR) — used at end of spawn body */
+    OP_THINK_BEGIN  = 52,  /* clear vm->think_emit; push new child scope */
+    OP_THINK_END    = 53,  /* operand: name_si LE (0xFFFF = no binding).
+                              pop scope; clear non-error signals; if name_si != 0xFFFF,
+                              define <name> = think_emit (or null) in current (outer) scope */
+    OP_EMIT         = 54,  /* pop TOS, retain into vm->think_emit (releases previous) */
+    OP_TEST_BEGIN   = 55,  /* op + desc_si LE + skip_offset LE.
+                              if vm->test_mode == 0, jump to skip_offset;
+                              else print "[TEST] <desc> ... " and save pass/fail snapshot */
+    OP_TEST_END     = 56,  /* print PASS/FAIL based on whether errors occurred since BEGIN;
+                              update vm->tests_passed / vm->tests_failed */
+    OP_EXPECT_FAIL  = 57,  /* increment vm->tests_failed (called by expect when assertion fails) */
+
+    /* ---- Python-style list literal ---- */
+    OP_MAKE_LIST    = 58,  /* operand = n; pop n Values → push VAL_LIST    */
+
+    /* ---- Slice ---- */
+    OP_SLICE        = 59,  /* pop step, stop, start, obj; push slice result */
+
+    /* ---- Observe scope ---- */
+    OP_OBSERVE_SCOPE = 60, /* collapse all wave Spectons in current frame locals */
+
+    /* ---- Spread call ---- */
+    OP_WRAP_SPREAD   = 61, /* pop TOS list; push VAL_SPREAD_SENTINEL(list)   */
+    OP_CALL_SPREAD   = 62, /* like OP_CALL but expands VAL_SPREAD_SENTINEL args */
+
+    /* ---- Async / await ---- */
+    OP_AWAIT         = 63, /* pop TOS; if Future map unwrap __value__; else push as-is */
+
+    /* ---- JIT-lite peephole fused opcodes (F.2) ---- */
+    /* These replace OP_PUSH_CONST idx; OP_ADD/OP_SUB when the constant is
+     * an integer, fusing two instructions into one to eliminate a stack push.
+     * Operand: constant-pool index (same as OP_PUSH_CONST).
+     * Effect: pops TOS (must be VAL_INT), adds/subtracts constants[idx].as.integer,
+     *         pushes result back.  Falls through to normal path if types mismatch. */
+    OP_ADD_INT_CONST = 64, /* fused: TOS += constants[operand].as.integer          */
+    OP_SUB_INT_CONST = 65, /* fused: TOS -= constants[operand].as.integer          */
+
+    /* Placeholder NOP used by the peephole rewriter to fill vacated bytes  */
+    OP_NOP           = 66, /* no-op: does nothing, 1 byte, no operand             */
+
+    OP_COUNT        = 67
 } OpCode;
 
 /* =========================================================================
@@ -107,6 +182,11 @@ typedef struct {
     char**   strings;    /* interned variable-name pool                  */
     int      str_count;
     int      str_cap;
+
+    /* Capability metadata captured from the source's `requires` decl. */
+    int      has_requires;
+    char     req_caps[32][32];
+    int      req_cap_count;
 } Chunk;
 
 /* -------------------------------------------------------------------------

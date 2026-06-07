@@ -16,3 +16,7 @@ examples/*.png
 examples/*.gif
 examples/*.csv
 examples/*.json
+
+# brain-coupled / stray (excluded from publish)
+medic_coder.sp
+C:Usersbedit_day.py

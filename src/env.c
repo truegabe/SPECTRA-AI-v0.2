@@ -15,6 +15,13 @@ static unsigned int env_hash(const char* key) {
 
 /* =========================================================
  * env_new
+ *
+ * NOTE: A thread-local Env free-list pool was tried here (the hypothesis being
+ * that per-iteration env_new/free was the hot-loop bottleneck). Rigorous
+ * benchmarking showed ~0% gain on both loop-heavy and recursion-heavy code —
+ * the real cost is boxed-value allocation (val_int/val_release per op) plus
+ * string-keyed env_get, not the Env shell. Pooling was reverted rather than
+ * keep complexity with no measured benefit.
  * ========================================================= */
 
 Env* env_new(Env* parent) {

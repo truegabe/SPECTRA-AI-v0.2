@@ -7018,6 +7018,11 @@ int modules_load(struct Interpreter* interp, Env* env, const char* module_name,
              * it'll be released when the caller's interp_free runs. */
             interp_retain_module_env(interp, sub->globals);
             interp_retain_module_ast(interp, prog);
+            /* Bubble up any module lifetimes the sub itself accumulated (the
+             * modules THIS module imported).  Without this, freeing `sub` below
+             * releases the nested module's env/AST while the caller still holds
+             * closures into them -- the two-level .sp import crash. */
+            interp_adopt_module_retentions(interp, sub);
             interp_free(sub);
         } else {
             /* No caller interpreter to park the module's lifetime on.  We still
