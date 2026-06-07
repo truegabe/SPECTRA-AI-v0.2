@@ -1,0 +1,18 @@
+# --- Excluded: prediction engine & private ---
+prediction/
+ar/
+android/
+jwst_data/
+.claude/
+build/
+__pycache__/
+*.pyc
+*.exe
+*.o
+*.obj
+# prediction-engine demo outputs in examples
+examples/*.py
+examples/*.png
+examples/*.gif
+examples/*.csv
+examples/*.json

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "packages": {
+    "mathutils": {
+      "url": "https://github.com/spectra-lang/mathutils",
+      "description": "Extended math functions for SPECTRA",
+      "version": "0.1.0"
+    },
+    "dataframes": {
+      "url": "https://github.com/spectra-lang/dataframes",
+      "description": "Tabular data manipulation",
+      "version": "0.1.0"
+    },
+    "plotting": {
+      "url": "https://github.com/spectra-lang/plotting",
+      "description": "Terminal and SVG plotting",
+      "version": "0.1.0"
+    },
+    "spectra-ml": {
+      "url": "https://github.com/spectra-lang/spectra-ml",
+      "description": "Machine learning utilities using Spectons",
+      "version": "0.1.0"
+    },
+    "spectra-crypto": {
+      "url": "https://github.com/spectra-lang/spectra-crypto",
+      "description": "Cryptographic primitives (Ed25519, AES, HMAC)",
+      "version": "0.1.0"
+    }
+  }
+}
